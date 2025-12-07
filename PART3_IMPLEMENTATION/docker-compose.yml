@@ -1,0 +1,70 @@
+version: '3.8'
+
+services:
+  # MongoDB Database Service
+  mongodb:
+    image: mongo:7.0
+    container_name: vault-mongodb
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-secure123}
+      MONGO_INITDB_DATABASE: ${MONGO_DATABASE:-vaultdb}
+    volumes:
+      - mongodb-data:/data/db
+      - mongodb-config:/data/configdb
+    networks:
+      - vault-network
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Backend API Service
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: vault-backend
+    restart: always
+    environment:
+      PORT: ${PORT:-5000}
+      NODE_ENV: ${NODE_ENV:-production}
+      MONGODB_URI: ${MONGODB_URI}
+    ports:
+      - "${PORT:-5000}:${PORT:-5000}"
+    volumes:
+      - ./backups:/app/backups
+      - ./export.txt:/app/export.txt
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - vault-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:5000/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+# Named Volumes
+volumes:
+  mongodb-data:
+    driver: local
+    name: vault-mongodb-data
+  mongodb-config:
+    driver: local
+    name: vault-mongodb-config
+
+# Networks
+networks:
+  vault-network:
+    driver: bridge
+    name: vault-network
+
